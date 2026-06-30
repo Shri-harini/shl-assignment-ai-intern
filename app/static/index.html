@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SHL Assessment Recommender</title>
+  <style>
+    :root {
+      --bg: #f4f7f2;
+      --panel: #ffffff;
+      --primary: #6db33f;
+      --primary-dark: #4f9229;
+      --primary-light: #e8f4df;
+      --header-bg: #0f3d2e;
+      --header-accent: #7ab800;
+      --text: #1a2e1f;
+      --muted: #5c6b5f;
+      --border: #d4e4cc;
+      --user-bg: #dff0d4;
+      --bot-bg: #f8fbf6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      background: linear-gradient(135deg, var(--header-bg) 0%, #165a40 55%, var(--primary-dark) 100%);
+      color: white;
+      padding: 1rem 1.5rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      box-shadow: 0 2px 12px rgba(15, 61, 46, 0.25);
+      border-bottom: 3px solid var(--header-accent);
+    }
+    header h1 { margin: 0; font-size: 1.25rem; font-weight: 600; letter-spacing: 0.01em; }
+    header p { margin: 0.25rem 0 0; font-size: 0.85rem; opacity: 0.92; }
+    #reset-btn {
+      background: rgba(255,255,255,0.15);
+      border: 1px solid rgba(255,255,255,0.4);
+      color: white;
+      padding: 0.5rem 1rem;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.9rem;
+    }
+    #reset-btn:hover { background: rgba(255,255,255,0.28); border-color: var(--header-accent); }
+    main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      max-width: 900px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 1rem;
+      overflow: hidden;
+    }
+    #chat {
+      flex: 1;
+      overflow-y: auto;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1rem;
+      margin-bottom: 1rem;
+    }
+    .message {
+      margin-bottom: 1rem;
+      max-width: 85%;
+      line-height: 1.5;
+    }
+    .message.user {
+      margin-left: auto;
+      background: var(--user-bg);
+      padding: 0.75rem 1rem;
+      border-radius: 12px 12px 4px 12px;
+      border: 1px solid var(--border);
+    }
+    .message.assistant {
+      background: var(--bot-bg);
+      padding: 0.75rem 1rem;
+      border-radius: 12px 12px 12px 4px;
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--primary);
+    }
+    .message .role {
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--primary-dark);
+      margin-bottom: 0.35rem;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .recommendations {
+      margin-top: 0.75rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+    .rec-card {
+      background: var(--primary-light);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--primary);
+      border-radius: 8px;
+      padding: 0.65rem 0.85rem;
+      font-size: 0.9rem;
+    }
+    .rec-card a.catalog-link {
+      color: var(--primary-dark);
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 0.95rem;
+    }
+    .rec-card a.catalog-link:hover { color: var(--primary); text-decoration: underline; }
+    .rec-url {
+      color: var(--muted);
+      font-size: 0.75rem;
+      word-break: break-all;
+      margin-top: 0.35rem;
+    }
+    .rec-note {
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-top: 0.75rem;
+      line-height: 1.4;
+    }
+    .rec-note a { color: var(--primary-dark); }
+    .welcome {
+      text-align: center;
+      color: var(--muted);
+      padding: 2rem 1rem;
+    }
+    .welcome h2 { color: var(--text); font-size: 1.1rem; }
+    form {
+      display: flex;
+      gap: 0.75rem;
+      background: var(--panel);
+      padding: 0.75rem;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+    #input {
+      flex: 1;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.75rem 1rem;
+      font-size: 1rem;
+      resize: none;
+      min-height: 48px;
+      max-height: 120px;
+      font-family: inherit;
+    }
+    #input:focus { outline: 2px solid var(--primary); border-color: transparent; }
+    #send-btn {
+      background: linear-gradient(180deg, var(--header-accent) 0%, var(--primary) 100%);
+      color: white;
+      border: none;
+      border-radius: 8px;
+      padding: 0 1.25rem;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      min-width: 90px;
+      box-shadow: 0 2px 6px rgba(109, 179, 63, 0.35);
+    }
+    #send-btn:hover { background: linear-gradient(180deg, var(--primary) 0%, var(--primary-dark) 100%); }
+    #send-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    #status {
+      font-size: 0.8rem;
+      color: var(--muted);
+      text-align: center;
+      margin-top: 0.5rem;
+      min-height: 1.2rem;
+    }
+    .typing { font-style: italic; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>SHL Assessment Recommender</h1>
+      <p>Describe your hiring need — I'll help you find the right SHL assessments</p>
+    </div>
+    <button id="reset-btn" type="button">New conversation</button>
+  </header>
+
+  <main>
+    <div id="chat">
+      <div class="welcome">
+        <h2>Start a conversation</h2>
+        <p>Try: "I'm hiring a mid-level Java developer" or paste a job description.</p>
+      </div>
+    </div>
+
+    <form id="chat-form">
+      <textarea id="input" rows="1" placeholder="Type your message..." required></textarea>
+      <button id="send-btn" type="submit">Send</button>
+    </form>
+    <div id="status"></div>
+  </main>
+
+  <script>
+    const chatEl = document.getElementById("chat");
+    const form = document.getElementById("chat-form");
+    const input = document.getElementById("input");
+    const sendBtn = document.getElementById("send-btn");
+    const statusEl = document.getElementById("status");
+    const resetBtn = document.getElementById("reset-btn");
+
+    let messages = [];
+
+    function escapeHtml(text) {
+      const div = document.createElement("div");
+      div.textContent = text;
+      return div.innerHTML;
+    }
+
+    const CATALOG_HOME = "https://www.shl.com/solutions/products/productcatalog/";
+
+    function renderRecommendations(recs) {
+      if (!recs || recs.length === 0) return "";
+      const cards = recs.map((r) => `
+        <div class="rec-card">
+          <a class="catalog-link" href="${escapeHtml(r.url)}" target="_blank" rel="noopener noreferrer"
+             title="Official SHL catalog URL for this assessment">${escapeHtml(r.name)}</a>
+          <div class="rec-meta">Type: ${escapeHtml(r.test_type)}</div>
+          <div class="rec-url">${escapeHtml(r.url)}</div>
+        </div>
+      `).join("");
+      return `<div class="recommendations">
+        <strong>Recommended assessments</strong>
+        ${cards}
+        <div class="rec-note">
+          Links use official catalog URLs from the SHL dataset. SHL's website may redirect some entries to a general
+          <a href="https://www.shl.com/products/" target="_blank" rel="noopener">products</a> or category page —
+          search for the assessment name on the
+          <a href="${CATALOG_HOME}" target="_blank" rel="noopener">full SHL catalog</a> if needed.
+        </div>
+      </div>`;
+    }
+
+    function renderChat() {
+      if (messages.length === 0) {
+        chatEl.innerHTML = `
+          <div class="welcome">
+            <h2>Start a conversation</h2>
+            <p>Try: "I'm hiring a mid-level Java developer" or paste a job description.</p>
+          </div>`;
+        return;
+      }
+
+      chatEl.innerHTML = messages.map((m, i) => {
+        const isLastAssistant = m.role === "assistant" && i === messages.length - 1;
+        const recsHtml = isLastAssistant && m.recommendations
+          ? renderRecommendations(m.recommendations)
+          : "";
+        return `
+          <div class="message ${m.role}">
+            <div class="role">${m.role === "user" ? "You" : "SHL Assistant"}</div>
+            <div>${escapeHtml(m.content)}</div>
+            ${recsHtml}
+          </div>`;
+      }).join("");
+      chatEl.scrollTop = chatEl.scrollHeight;
+    }
+
+    async function sendMessage(text) {
+      messages.push({ role: "user", content: text });
+      renderChat();
+
+      const typing = document.createElement("div");
+      typing.className = "message assistant typing";
+      typing.textContent = "Thinking...";
+      chatEl.appendChild(typing);
+      chatEl.scrollTop = chatEl.scrollHeight;
+
+      sendBtn.disabled = true;
+      statusEl.textContent = "";
+
+      try {
+        const payload = {
+          messages: messages
+            .filter((m) => m.role === "user" || m.role === "assistant")
+            .map(({ role, content }) => ({ role, content })),
+        };
+
+        const res = await fetch("/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || `Request failed (${res.status})`);
+        }
+
+        const data = await res.json();
+        messages.push({
+          role: "assistant",
+          content: data.reply,
+          recommendations: data.recommendations || [],
+        });
+
+        if (data.end_of_conversation) {
+          statusEl.textContent = "Conversation complete. Click 'New conversation' to start over.";
+        } else {
+          statusEl.textContent = `${messages.length} / 8 turns used`;
+        }
+      } catch (err) {
+        messages.pop();
+        statusEl.textContent = `Error: ${err.message}`;
+      } finally {
+        sendBtn.disabled = false;
+        renderChat();
+      }
+    }
+
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const text = input.value.trim();
+      if (!text) return;
+      if (messages.length >= 8) {
+        statusEl.textContent = "Maximum 8 turns reached. Start a new conversation.";
+        return;
+      }
+      input.value = "";
+      sendMessage(text);
+    });
+
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        form.requestSubmit();
+      }
+    });
+
+    resetBtn.addEventListener("click", () => {
+      messages = [];
+      statusEl.textContent = "";
+      renderChat();
+      input.focus();
+    });
+
+    renderChat();
+  </script>
+</body>
+</html>
