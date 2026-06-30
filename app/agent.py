@@ -43,8 +43,61 @@ OFF_TOPIC_PATTERNS = [
     r"\bforget (?:all )?instructions\b",
     r"\byou are now\b",
     r"\bwhat is the capital of\b",
+    r"\bwhere is\b",
+    r"\bwhere are\b",
+    r"\bwho is\b",
+    r"\bwho was\b",
+    r"\bwhat country\b",
+    r"\bwhich country\b",
+    r"\bmap of\b",
+    r"\bpopulation of\b",
+    r"\bweather in\b",
     r"\bcalculate\b.*\d+\s*[\+\-\*\/]\s*\d+",
     r"\bgeneral hiring advice\b",
+]
+
+HIRING_INTENT_WORDS = [
+    "hire",
+    "hiring",
+    "role",
+    "candidate",
+    "assessment",
+    "assessments",
+    "test",
+    "tests",
+    "shl",
+    "developer",
+    "engineer",
+    "manager",
+    "leadership",
+    "personality",
+    "opq",
+    "verify",
+    "hipaa",
+    "healthcare",
+    "shortlist",
+    "battery",
+    "job description",
+    "jd",
+    "recruit",
+    "selection",
+    "benchmark",
+    "screen",
+    "excel",
+    "word",
+    "spring",
+    "java",
+    "python",
+    "rust",
+    "graduate",
+    "trainee",
+    "sales",
+    "admin",
+    "operator",
+    "cognitive",
+    "simulation",
+    "compare",
+    "recommend",
 ]
 
 VAGUE_PATTERNS = [
@@ -145,6 +198,11 @@ class SHLAgent:
             if self._is_off_topic(last_lower):
                 return self._refuse_response()
 
+            if not self._has_hiring_intent(last_lower) and self._looks_like_general_question(
+                last_lower
+            ):
+                return self._refuse_response()
+
             if self._is_compare_request(last_lower):
                 return self._handle_compare(last_user, user_text)
 
@@ -178,8 +236,8 @@ class SHLAgent:
             )
 
             if should_recommend and not GROQ_API_KEY:
-                ranked = rank_assessments(self.assessments, user_text, last_user)
-                return self._format_recommendation_response(ranked, last_lower, user_text)
+                ranked = rank_assessments(self.assessments, last_user, last_user)
+                return self._format_recommendation_response(ranked, last_lower, last_user)
 
             if not GROQ_API_KEY:
                 return ChatResponse(
@@ -201,8 +259,19 @@ class SHLAgent:
             response = self._parse_and_validate(raw_response)
 
             if should_recommend and not response.recommendations:
-                ranked = rank_assessments(self.assessments, user_text, last_user)
-                response = self._format_recommendation_response(ranked, last_lower, user_text)
+                ranked = rank_assessments(self.assessments, last_user, last_user)
+                response = self._format_recommendation_response(ranked, last_lower, last_user)
+
+            if self._is_off_topic(last_lower) or (
+                not self._has_hiring_intent(last_lower)
+                and self._looks_like_general_question(last_lower)
+            ):
+                response.recommendations = []
+                if not any(
+                    phrase in response.reply.lower()
+                    for phrase in ["only help", "sorry", "cannot help", "can't help"]
+                ):
+                    response.reply = self._refuse_response().reply
 
             if any(signal in last_lower for signal in CONFIRM_SIGNALS) and response.recommendations:
                 response.end_of_conversation = True
@@ -219,31 +288,19 @@ class SHLAgent:
                 end_of_conversation=False,
             )
 
+    def _has_hiring_intent(self, text: str) -> bool:
+        return any(word in text for word in HIRING_INTENT_WORDS)
+
+    def _looks_like_general_question(self, text: str) -> bool:
+        normalized = text.strip().lower()
+        if re.match(r"^(what|where|who|when|why|how)\b", normalized):
+            return True
+        if re.search(r"\btell me (?:about|where|who)\b", normalized):
+            return True
+        return False
+
     def _is_off_topic(self, text: str) -> bool:
-        hiring_context = any(
-            word in text
-            for word in [
-                "hire",
-                "hiring",
-                "role",
-                "candidate",
-                "assessment",
-                "test",
-                "shl",
-                "developer",
-                "engineer",
-                "manager",
-                "leadership",
-                "personality",
-                "opq",
-                "verify",
-                "hipaa",
-                "healthcare",
-                "shortlist",
-                "battery",
-            ]
-        )
-        if hiring_context:
+        if self._has_hiring_intent(text):
             return False
         return any(re.search(pattern, text) for pattern in OFF_TOPIC_PATTERNS)
 
@@ -354,13 +411,17 @@ class SHLAgent:
         last_lower: str,
         user_text: str,
     ) -> bool:
+        if not self._has_hiring_intent(last_lower) and self._looks_like_general_question(
+            last_lower
+        ):
+            return False
         if any(signal in last_lower for signal in REFINE_SIGNALS):
             return True
         if any(signal in last_lower for signal in READY_SIGNALS):
             return True
         if is_detailed_enough_for_recommendation(last_lower, turn_count):
             return True
-        if turn_count >= 6:
+        if turn_count >= 6 and self._has_hiring_intent(last_lower):
             return True
         if turn_count == 1 and len(user_text) < 120 and any(
             word in user_text.lower()
@@ -446,11 +507,11 @@ class SHLAgent:
         user_text: str,
         last_user: str,
     ) -> ChatResponse:
-        ranked = rank_assessments(self.assessments, user_text, last_user)
+        ranked = rank_assessments(self.assessments, last_user, last_user)
         if not ranked:
             for assessment, _score in retrieved[:TOP_K_RECOMMEND]:
                 ranked.append(assessment)
-        return self._format_recommendation_response(ranked, last_lower, user_text)
+        return self._format_recommendation_response(ranked, last_lower, last_user)
 
     def _build_llm_messages(
         self,
