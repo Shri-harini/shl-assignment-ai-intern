@@ -4,15 +4,23 @@ from __future__ import annotations
 
 import logging
 import re
+from pathlib import Path
 
 import faiss
 import numpy as np
-from sentence_transformers import SentenceTransformer
+from fastembed import TextEmbedding
 
 from app.catalog import Assessment
-from app.config import EMBEDDING_MODEL, TOP_K_RETRIEVAL
+from app.config import CATALOG_PATH, TOP_K_RETRIEVAL, fastembed_model_name
 
 logger = logging.getLogger(__name__)
+
+EMBEDDINGS_FILENAME = "catalog_embeddings.npz"
+
+
+def _normalize(vectors: np.ndarray) -> np.ndarray:
+    norms = np.linalg.norm(vectors, axis=1, keepdims=True)
+    return vectors / np.clip(norms, 1e-8, None)
 
 
 class RetrievalEngine:
@@ -21,15 +29,38 @@ class RetrievalEngine:
         self._name_lower_map = {a.name.lower(): i for i, a in enumerate(assessments)}
         self._keyword_index: dict[str, set[int]] = {}
 
-        logger.info("Loading embedding model: %s", EMBEDDING_MODEL)
-        self.model = SentenceTransformer(EMBEDDING_MODEL)
+        model_name = fastembed_model_name()
+        embed_path = Path(CATALOG_PATH).parent / EMBEDDINGS_FILENAME
 
-        search_texts = [a.search_text for a in assessments]
-        logger.info("Encoding %d assessments...", len(search_texts))
-        embeddings = self.model.encode(
-            search_texts, show_progress_bar=False, normalize_embeddings=True
-        )
-        self.embeddings = np.array(embeddings, dtype=np.float32)
+        if embed_path.exists():
+            logger.info("Loading precomputed embeddings from %s", embed_path)
+            data = np.load(embed_path, allow_pickle=True)
+            stored_ids = {str(eid): i for i, eid in enumerate(data["entity_ids"])}
+            rows = []
+            for assessment in assessments:
+                idx = stored_ids.get(assessment.entity_id)
+                if idx is None:
+                    raise ValueError(
+                        f"Missing precomputed embedding for {assessment.entity_id}"
+                    )
+                rows.append(data["embeddings"][idx])
+            self.embeddings = np.array(rows, dtype=np.float32)
+            runtime_model = str(data["model"]) if "model" in data else model_name
+        else:
+            logger.info(
+                "Precomputed embeddings not found; encoding catalog with %s",
+                model_name,
+            )
+            runtime_model = model_name
+            encoder = TextEmbedding(model_name=model_name)
+            texts = [a.search_text for a in assessments]
+            self.embeddings = _normalize(
+                np.array(list(encoder.embed(texts)), dtype=np.float32)
+            )
+            del encoder
+
+        logger.info("Loading query embedding model: %s", runtime_model)
+        self.model = TextEmbedding(model_name=runtime_model)
 
         dim = self.embeddings.shape[1]
         self.index = faiss.IndexFlatIP(dim)
@@ -47,6 +78,10 @@ class RetrievalEngine:
             for word in set(re.findall(r"[a-z0-9#+.]+", text)):
                 self._keyword_index.setdefault(word, set()).add(i)
 
+    def _embed_query(self, query: str) -> np.ndarray:
+        vector = np.array(list(self.model.embed([query])), dtype=np.float32)
+        return _normalize(vector)
+
     def search(
         self,
         query: str,
@@ -54,10 +89,7 @@ class RetrievalEngine:
         type_boost: list[str] | None = None,
     ) -> list[tuple[Assessment, float]]:
         k = top_k or TOP_K_RETRIEVAL
-        query_embedding = self.model.encode(
-            [query], show_progress_bar=False, normalize_embeddings=True
-        )
-        query_vec = np.array(query_embedding, dtype=np.float32)
+        query_vec = self._embed_query(query)
         n_search = min(len(self.assessments), k * 3)
         scores, indices = self.index.search(query_vec, n_search)
 
