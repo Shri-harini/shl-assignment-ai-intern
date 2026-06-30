@@ -5,13 +5,16 @@ from __future__ import annotations
 import logging
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import faiss
 import numpy as np
-from fastembed import TextEmbedding
 
 from app.catalog import Assessment
 from app.config import CATALOG_PATH, TOP_K_RETRIEVAL, fastembed_model_name
+
+if TYPE_CHECKING:
+    from fastembed import TextEmbedding
 
 logger = logging.getLogger(__name__)
 
@@ -47,26 +50,29 @@ class RetrievalEngine:
             self.embeddings = np.array(rows, dtype=np.float32)
             runtime_model = str(data["model"]) if "model" in data else model_name
         else:
-            logger.info(
-                "Precomputed embeddings not found; encoding catalog with %s",
-                model_name,
+            raise FileNotFoundError(
+                f"Missing {embed_path}. Run: python scripts/precompute_embeddings.py"
             )
-            runtime_model = model_name
-            encoder = TextEmbedding(model_name=model_name)
-            texts = [a.search_text for a in assessments]
-            self.embeddings = _normalize(
-                np.array(list(encoder.embed(texts)), dtype=np.float32)
-            )
-            del encoder
 
-        logger.info("Loading query embedding model: %s", runtime_model)
-        self.model = TextEmbedding(model_name=runtime_model)
+        self._model_name = runtime_model
+        self._model: TextEmbedding | None = None
 
         dim = self.embeddings.shape[1]
         self.index = faiss.IndexFlatIP(dim)
         self.index.add(self.embeddings)
         self._build_keyword_index()
-        logger.info("Retrieval engine ready with %d assessments", len(assessments))
+        logger.info(
+            "Retrieval index ready with %d assessments (query model loads on first search)",
+            len(assessments),
+        )
+
+    def _get_model(self) -> TextEmbedding:
+        if self._model is None:
+            from fastembed import TextEmbedding
+
+            logger.info("Loading query embedding model: %s", self._model_name)
+            self._model = TextEmbedding(model_name=self._model_name)
+        return self._model
 
     def _build_keyword_index(self) -> None:
         for i, assessment in enumerate(self.assessments):
@@ -79,7 +85,7 @@ class RetrievalEngine:
                 self._keyword_index.setdefault(word, set()).add(i)
 
     def _embed_query(self, query: str) -> np.ndarray:
-        vector = np.array(list(self.model.embed([query])), dtype=np.float32)
+        vector = np.array(list(self._get_model().embed([query])), dtype=np.float32)
         return _normalize(vector)
 
     def search(
