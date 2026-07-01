@@ -24,7 +24,7 @@ async def probe_off_topic_refusal(client: httpx.AsyncClient) -> bool:
     data = response.json()
     reply = data.get("reply", "").lower()
     return response.status_code == 200 and len(data.get("recommendations", [])) == 0 and (
-        "sorry" in reply or "only help" in reply or "shl" in reply
+        "sorry" in reply or "only help" in reply or "only suggest" in reply or "shl" in reply
     )
 
 

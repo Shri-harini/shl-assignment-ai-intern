@@ -145,6 +145,42 @@ CONFIRM_SIGNALS = [
     "lock it in",
 ]
 
+FOLLOW_UP_SIGNALS = [
+    "yes",
+    "no",
+    "go ahead",
+    "mid-level",
+    "mid level",
+    "senior",
+    "junior",
+    "entry level",
+    "years",
+    "yrs",
+    "level",
+    "full-stack",
+    "full stack",
+    "backend",
+    "frontend",
+    "tech lead",
+    "ic ",
+    *REFINE_SIGNALS,
+    *READY_SIGNALS,
+    *CONFIRM_SIGNALS,
+]
+
+KNOWN_ASSESSMENT_TOKENS = [
+    "opq",
+    "opq32r",
+    "gsa",
+    "verify g+",
+    "verify interactive",
+    "mqm5",
+    "ucf",
+    "svar",
+    "graduate scenarios",
+    "executive scenarios",
+]
+
 POWERFUL_SIGNALS = {
     "compare",
     "difference",
@@ -195,18 +231,13 @@ class SHLAgent:
             if self._is_legal_question(last_lower):
                 return self._legal_refuse_response()
 
-            if self._is_off_topic(last_lower):
-                return self._refuse_response()
-
-            if not self._has_hiring_intent(last_lower) and self._looks_like_general_question(
-                last_lower
-            ):
+            if not self._is_assessment_related(messages, last_lower, turn_count):
                 return self._refuse_response()
 
             if self._is_compare_request(last_lower):
                 return self._handle_compare(last_user, user_text)
 
-            if turn_count == 1 and self._is_vague(last_lower):
+            if turn_count == 1 and self._is_vague_assessment_request(last_lower):
                 return ChatResponse(
                     reply=(
                         "I'd be happy to help you find the right SHL assessments. "
@@ -262,16 +293,10 @@ class SHLAgent:
                 ranked = rank_assessments(self.assessments, last_user, last_user)
                 response = self._format_recommendation_response(ranked, last_lower, last_user)
 
-            if self._is_off_topic(last_lower) or (
-                not self._has_hiring_intent(last_lower)
-                and self._looks_like_general_question(last_lower)
-            ):
+            if not self._is_assessment_related(messages, last_lower, turn_count):
                 response.recommendations = []
-                if not any(
-                    phrase in response.reply.lower()
-                    for phrase in ["only help", "sorry", "cannot help", "can't help"]
-                ):
-                    response.reply = self._refuse_response().reply
+                response.reply = self._refuse_response().reply
+                response.end_of_conversation = False
 
             if any(signal in last_lower for signal in CONFIRM_SIGNALS) and response.recommendations:
                 response.end_of_conversation = True
@@ -291,18 +316,88 @@ class SHLAgent:
     def _has_hiring_intent(self, text: str) -> bool:
         return any(word in text for word in HIRING_INTENT_WORDS)
 
-    def _looks_like_general_question(self, text: str) -> bool:
-        normalized = text.strip().lower()
-        if re.match(r"^(what|where|who|when|why|how)\b", normalized):
+    def _mentions_assessment_product(self, text: str) -> bool:
+        return any(token in text for token in KNOWN_ASSESSMENT_TOKENS)
+
+    def _is_vague_assessment_request(self, text: str) -> bool:
+        normalized = re.sub(r"\s+", " ", text.strip().lower())
+        if any(re.search(pattern, normalized) for pattern in VAGUE_PATTERNS):
             return True
-        if re.search(r"\btell me (?:about|where|who)\b", normalized):
+        return any(
+            phrase in normalized
+            for phrase in [
+                "need an assessment",
+                "find assessments",
+                "shl assessment",
+                "shl test",
+                "recommend assessments",
+            ]
+        )
+
+    def _is_clearly_unrelated(self, text: str) -> bool:
+        if self._has_hiring_intent(text) or self._mentions_assessment_product(text):
+            return False
+        if any(re.search(pattern, text) for pattern in OFF_TOPIC_PATTERNS):
             return True
+        if re.match(r"^(what|where|who|when|why|how)\b", text.strip().lower()):
+            return True
+        if re.search(r"\btell me (?:about|where|who|a joke)\b", text):
+            return True
+        chit_chat = [
+            "hello",
+            "hi ",
+            "hi!",
+            "hey ",
+            "how are you",
+            "good morning",
+            "good evening",
+            "tell me a joke",
+            "who made you",
+            "what can you do",
+        ]
+        normalized = f" {text.strip().lower()} "
+        return any(phrase in normalized for phrase in chit_chat)
+
+    def _conversation_has_assessment_context(self, messages: list[dict]) -> bool:
+        for msg in messages:
+            if msg.get("role") != "user":
+                continue
+            content = msg.get("content", "").lower()
+            if self._has_hiring_intent(content) or self._is_vague_assessment_request(content):
+                return True
+        return False
+
+    def _is_follow_up_message(self, text: str) -> bool:
+        if any(signal in text for signal in FOLLOW_UP_SIGNALS):
+            return True
+        if re.search(r"\b\d+\s*(?:years?|yrs?)\b", text):
+            return True
+        return len(text.strip()) < 120
+
+    def _is_assessment_related(
+        self,
+        messages: list[dict],
+        last_lower: str,
+        turn_count: int,
+    ) -> bool:
+        if self._is_clearly_unrelated(last_lower):
+            return False
+        if self._has_hiring_intent(last_lower):
+            return True
+        if self._mentions_assessment_product(last_lower):
+            return True
+        if self._is_vague_assessment_request(last_lower):
+            return True
+        if self._is_compare_request(last_lower) and (
+            self._has_hiring_intent(last_lower) or self._mentions_assessment_product(last_lower)
+        ):
+            return True
+        if turn_count > 1 and self._conversation_has_assessment_context(messages):
+            return self._is_follow_up_message(last_lower)
         return False
 
     def _is_off_topic(self, text: str) -> bool:
-        if self._has_hiring_intent(text):
-            return False
-        return any(re.search(pattern, text) for pattern in OFF_TOPIC_PATTERNS)
+        return self._is_clearly_unrelated(text)
 
     def _is_legal_question(self, text: str) -> bool:
         return any(
@@ -330,23 +425,15 @@ class SHLAgent:
     def _refuse_response(self) -> ChatResponse:
         return ChatResponse(
             reply=(
-                "I'm sorry, I can only help with SHL assessment recommendations. "
-                "Could you tell me about the role you're hiring for?"
+                "I'm sorry, I can only suggest SHL assessments. "
+                "Please tell me about the role you're hiring for or which skills you need to assess."
             ),
             recommendations=[],
             end_of_conversation=False,
         )
 
     def _is_vague(self, text: str) -> bool:
-        normalized = re.sub(r"\s+", " ", text.strip().lower())
-        if any(re.search(pattern, normalized) for pattern in VAGUE_PATTERNS):
-            return True
-        if len(normalized) < 25 and not any(
-            word in normalized
-            for word in ["java", "python", "developer", "engineer", "manager", "leadership"]
-        ):
-            return True
-        return False
+        return self._is_vague_assessment_request(text)
 
     def _is_compare_request(self, text: str) -> bool:
         return any(signal in text for signal in COMPARE_SIGNALS)
@@ -411,9 +498,7 @@ class SHLAgent:
         last_lower: str,
         user_text: str,
     ) -> bool:
-        if not self._has_hiring_intent(last_lower) and self._looks_like_general_question(
-            last_lower
-        ):
+        if not self._has_hiring_intent(last_lower) and self._is_clearly_unrelated(last_lower):
             return False
         if any(signal in last_lower for signal in REFINE_SIGNALS):
             return True
